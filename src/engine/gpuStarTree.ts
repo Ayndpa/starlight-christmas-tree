@@ -282,8 +282,8 @@ export class GpuStarTreeExperience {
     cooldown: number;
   }[] = [];
 
-  // GPU Lingering Mouse/Touch Stardust Trail
-  private trailCount = 720;
+  // GPU Lingering Mouse/Touch Stardust Trail (large pool so you can draw full hearts/shapes!)
+  private trailCount = 2400;
   private trailPos!: Float32Array;
   private trailVel!: Float32Array;
   private trailLife!: Float32Array;
@@ -945,17 +945,17 @@ export class GpuStarTreeExperience {
       this.trailPos[i * 3 + 1] = origin.y + (Math.random() - 0.5) * spread;
       this.trailPos[i * 3 + 2] = origin.z + (Math.random() - 0.5) * spread;
 
-      // Very gentle drift so the stardust trail lingers suspended in space like glowing fairy writing
-      this.trailVel[i * 3] = velocity.x * 0.06 + (Math.random() - 0.5) * 0.35;
-      this.trailVel[i * 3 + 1] = velocity.y * 0.06 + (Math.random() - 0.5) * 0.35 + 0.08;
-      this.trailVel[i * 3 + 2] = velocity.z * 0.06 + (Math.random() - 0.5) * 0.35;
+      // Near-zero drift so drawn shapes (like a heart) stay crisp and suspended in space
+      this.trailVel[i * 3] = velocity.x * 0.012 + (Math.random() - 0.5) * 0.08;
+      this.trailVel[i * 3 + 1] = velocity.y * 0.012 + (Math.random() - 0.5) * 0.08 + 0.02;
+      this.trailVel[i * 3 + 2] = velocity.z * 0.012 + (Math.random() - 0.5) * 0.08;
 
       this.trailLife[i] = 0;
-      this.trailMaxLife[i] = 1.9 + Math.random() * 1.4;
-      const baseSz = 0.48 + Math.random() * 0.85;
+      this.trailMaxLife[i] = 5.5 + Math.random() * 1.8;
+      const baseSz = 0.52 + Math.random() * 0.82;
       this.trailBaseSize[i] = baseSz;
       this.trailSize[i] = baseSz;
-      this.trailExcite[i] = 0.85;
+      this.trailExcite[i] = 0.88;
     }
   }
 
@@ -1287,17 +1287,17 @@ export class GpuStarTreeExperience {
       this.trailPos[i3] += this.trailVel[i3] * dt;
       this.trailPos[i3 + 1] += this.trailVel[i3 + 1] * dt;
       this.trailPos[i3 + 2] += this.trailVel[i3 + 2] * dt;
-      // Heavy damping so particles brake almost immediately and hover/linger gently in place
-      const brake = Math.pow(0.06, dt);
+      // Strong brake so particles lock almost immediately in place while gently twinkling
+      const brake = Math.pow(0.015, dt);
       this.trailVel[i3] *= brake;
       this.trailVel[i3 + 1] *= brake;
       this.trailVel[i3 + 2] *= brake;
 
-      // Hold bright for the first 55% of life, then dissolve softly
-      const holdFade = t < 0.55 ? 1.0 : 1.0 - (t - 0.55) / 0.45;
+      // Hold bright and legible for the first 70% (~4-5s), then dissolve softly
+      const holdFade = t < 0.7 ? 1.0 : 1.0 - (t - 0.7) / 0.3;
       const smoothFade = holdFade * holdFade;
-      this.trailExcite[i] = smoothFade * 0.85;
-      this.trailSize[i] = this.trailBaseSize[i] * (0.25 + 0.75 * smoothFade);
+      this.trailExcite[i] = smoothFade * 0.88;
+      this.trailSize[i] = this.trailBaseSize[i] * (0.2 + 0.8 * smoothFade);
     }
     this.trailPosAttr.needsUpdate = true;
     this.trailSizeAttr.needsUpdate = true;
