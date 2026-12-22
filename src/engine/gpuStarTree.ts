@@ -297,9 +297,10 @@ export class GpuStarTreeExperience {
   private trailExciteAttr!: THREE.BufferAttribute;
   private trailMaterial!: THREE.ShaderMaterial;
 
-  // Mobile pinch-to-zoom state
+  // Mobile pinch-to-zoom & pen-hold drawing state
   private activePointers = new Map<number, { x: number; y: number }>();
   private lastPinchDist = 0;
+  private isDrawing = false;
 
   // Interaction & animation state
   private rafId = 0;
@@ -998,7 +999,9 @@ export class GpuStarTreeExperience {
       if (this.mouseWorldVel.lengthSq() > 900) {
         this.mouseWorldVel.setLength(30);
       }
-      this.emitTrail(this.mouseWorld, this.mouseWorldVel, 4, 0.24);
+      if (this.isDrawing) {
+        this.emitTrail(this.mouseWorld, this.mouseWorldVel, 5, 0.16);
+      }
     }
     this.prevMouseWorld.copy(this.mouseWorld);
     this.hasPrevMouseWorld = true;
@@ -1006,6 +1009,7 @@ export class GpuStarTreeExperience {
 
   private onPointerLeave() {
     this.mouseActive = false;
+    this.isDrawing = false;
     this.hasPrevMouseWorld = false;
     this.mouseWorldVel.set(0, 0, 0);
   }
@@ -1015,19 +1019,21 @@ export class GpuStarTreeExperience {
     if (this.activePointers.size === 2) {
       const pts = Array.from(this.activePointers.values());
       this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      this.isDrawing = false;
       return;
     }
 
     this.mouseNdc.x = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
     this.mouseNdc.y = -(e.clientY / Math.max(1, window.innerHeight)) * 2 + 1;
     this.mouseActive = true;
+    this.isDrawing = true;
     this.updateMouseWorldFromNdc();
     this.prevMouseWorld.copy(this.mouseWorld);
     this.hasPrevMouseWorld = true;
 
-    // Supernova burst: scatter a wide 3D sphere of stars dramatically outward!
+    // Supernova burst on tree + clean starting sparkle for drawing
     this.triggerScatterBurst(this.mouseWorld, 5.8, 17.5);
-    this.emitTrail(this.mouseWorld, new THREE.Vector3(0, 0, 0), 34, 0.55);
+    this.emitTrail(this.mouseWorld, new THREE.Vector3(0, 0, 0), 6, 0.16);
   }
 
   private onPointerUp(e: PointerEvent) {
@@ -1035,10 +1041,13 @@ export class GpuStarTreeExperience {
     if (this.activePointers.size < 2) {
       this.lastPinchDist = 0;
     }
-    if (e.pointerType === 'touch' && this.activePointers.size === 0) {
-      this.mouseActive = false;
-      this.hasPrevMouseWorld = false;
-      this.mouseWorldVel.set(0, 0, 0);
+    if (this.activePointers.size === 0) {
+      this.isDrawing = false;
+      if (e.pointerType === 'touch') {
+        this.mouseActive = false;
+        this.hasPrevMouseWorld = false;
+        this.mouseWorldVel.set(0, 0, 0);
+      }
     }
   }
 
