@@ -282,19 +282,24 @@ export class GpuStarTreeExperience {
     cooldown: number;
   }[] = [];
 
-  // GPU Mouse Comet Trail
-  private trailCount = 320;
+  // GPU Lingering Mouse/Touch Stardust Trail
+  private trailCount = 720;
   private trailPos!: Float32Array;
   private trailVel!: Float32Array;
   private trailLife!: Float32Array;
   private trailMaxLife!: Float32Array;
   private trailSize!: Float32Array;
+  private trailBaseSize!: Float32Array;
   private trailExcite!: Float32Array;
   private trailCursor = 0;
   private trailPosAttr!: THREE.BufferAttribute;
   private trailSizeAttr!: THREE.BufferAttribute;
   private trailExciteAttr!: THREE.BufferAttribute;
   private trailMaterial!: THREE.ShaderMaterial;
+
+  // Mobile pinch-to-zoom state
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private lastPinchDist = 0;
 
   // Interaction & animation state
   private rafId = 0;
@@ -320,7 +325,9 @@ export class GpuStarTreeExperience {
   private boundPointerMove: (e: PointerEvent) => void;
   private boundPointerLeave: () => void;
   private boundPointerDown: (e: PointerEvent) => void;
+  private boundPointerUp: (e: PointerEvent) => void;
   private boundWheel: (e: WheelEvent) => void;
+  private boundTouchMove: (e: TouchEvent) => void;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -341,9 +348,12 @@ export class GpuStarTreeExperience {
     this.renderer.toneMappingExposure = 0.95;
     this.container.appendChild(this.renderer.domElement);
 
-    // 2. Scene & Camera
+    // 2. Scene & Camera (auto-framed for both desktop & portrait mobile screens)
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 160);
+    const aspect = width / Math.max(1, height);
+    this.targetZoom = aspect < 0.85 ? 25.5 : aspect < 1.15 ? 21.5 : 18.5;
+    this.currentZoom = this.targetZoom;
+    this.camera = new THREE.PerspectiveCamera(46, aspect, 0.1, 160);
     this.camera.position.set(0, 0.8, this.currentZoom);
 
     // 3. Cinema HDR UnrealBloom Pipeline + ACES Tone Mapping OutputPass
@@ -365,18 +375,25 @@ export class GpuStarTreeExperience {
     this.buildPolarisCrown();
     this.buildMouseTrail(dpr);
 
-    // 5. Event Listeners
+    // 5. Event Listeners (Desktop + Mobile Touch & Pinch-to-Zoom)
     this.boundResize = this.onResize.bind(this);
     this.boundPointerMove = this.onPointerMove.bind(this);
     this.boundPointerLeave = this.onPointerLeave.bind(this);
     this.boundPointerDown = this.onPointerDown.bind(this);
+    this.boundPointerUp = this.onPointerUp.bind(this);
     this.boundWheel = this.onWheel.bind(this);
+    this.boundTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
 
     window.addEventListener('resize', this.boundResize);
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerleave', this.boundPointerLeave);
     window.addEventListener('pointerdown', this.boundPointerDown);
+    window.addEventListener('pointerup', this.boundPointerUp);
+    window.addEventListener('pointercancel', this.boundPointerUp);
     this.renderer.domElement.addEventListener('wheel', this.boundWheel, { passive: false });
+    this.renderer.domElement.addEventListener('touchmove', this.boundTouchMove, { passive: false });
 
     this.lastTime = performance.now();
     this.rafId = window.requestAnimationFrame(this.animate);
@@ -863,6 +880,7 @@ export class GpuStarTreeExperience {
     this.trailLife = new Float32Array(this.trailCount);
     this.trailMaxLife = new Float32Array(this.trailCount);
     this.trailSize = new Float32Array(this.trailCount);
+    this.trailBaseSize = new Float32Array(this.trailCount);
     this.trailExcite = new Float32Array(this.trailCount);
 
     const col = new Float32Array(this.trailCount * 3);
@@ -927,13 +945,16 @@ export class GpuStarTreeExperience {
       this.trailPos[i * 3 + 1] = origin.y + (Math.random() - 0.5) * spread;
       this.trailPos[i * 3 + 2] = origin.z + (Math.random() - 0.5) * spread;
 
-      this.trailVel[i * 3] = velocity.x * 0.25 + (Math.random() - 0.5) * 1.6;
-      this.trailVel[i * 3 + 1] = velocity.y * 0.25 + (Math.random() - 0.5) * 1.6 + 0.3;
-      this.trailVel[i * 3 + 2] = velocity.z * 0.25 + (Math.random() - 0.5) * 1.6;
+      // Very gentle drift so the stardust trail lingers suspended in space like glowing fairy writing
+      this.trailVel[i * 3] = velocity.x * 0.06 + (Math.random() - 0.5) * 0.35;
+      this.trailVel[i * 3 + 1] = velocity.y * 0.06 + (Math.random() - 0.5) * 0.35 + 0.08;
+      this.trailVel[i * 3 + 2] = velocity.z * 0.06 + (Math.random() - 0.5) * 0.35;
 
       this.trailLife[i] = 0;
-      this.trailMaxLife[i] = 0.55 + Math.random() * 0.7;
-      this.trailSize[i] = 0.5 + Math.random() * 0.95;
+      this.trailMaxLife[i] = 1.9 + Math.random() * 1.4;
+      const baseSz = 0.48 + Math.random() * 0.85;
+      this.trailBaseSize[i] = baseSz;
+      this.trailSize[i] = baseSz;
       this.trailExcite[i] = 0.85;
     }
   }
@@ -948,6 +969,24 @@ export class GpuStarTreeExperience {
   }
 
   private onPointerMove(e: PointerEvent) {
+    if (this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Two-finger pinch-to-zoom on mobile touchscreens
+    if (this.activePointers.size === 2) {
+      const pts = Array.from(this.activePointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (this.lastPinchDist > 0) {
+        const delta = (this.lastPinchDist - dist) * 0.045;
+        this.targetZoom = Math.max(11.5, Math.min(32, this.targetZoom + delta));
+      }
+      this.lastPinchDist = dist;
+      this.mouseActive = false;
+      this.hasPrevMouseWorld = false;
+      return;
+    }
+
     this.mouseNdc.x = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
     this.mouseNdc.y = -(e.clientY / Math.max(1, window.innerHeight)) * 2 + 1;
     this.mouseActive = true;
@@ -956,11 +995,10 @@ export class GpuStarTreeExperience {
 
     if (this.hasPrevMouseWorld) {
       this.mouseWorldVel.subVectors(this.mouseWorld, this.prevMouseWorld).multiplyScalar(22);
-      // Cap extreme velocity spikes
       if (this.mouseWorldVel.lengthSq() > 900) {
         this.mouseWorldVel.setLength(30);
       }
-      this.emitTrail(this.mouseWorld, this.mouseWorldVel, 3, 0.25);
+      this.emitTrail(this.mouseWorld, this.mouseWorldVel, 4, 0.24);
     }
     this.prevMouseWorld.copy(this.mouseWorld);
     this.hasPrevMouseWorld = true;
@@ -973,19 +1011,40 @@ export class GpuStarTreeExperience {
   }
 
   private onPointerDown(e: PointerEvent) {
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.activePointers.size === 2) {
+      const pts = Array.from(this.activePointers.values());
+      this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      return;
+    }
+
     this.mouseNdc.x = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
     this.mouseNdc.y = -(e.clientY / Math.max(1, window.innerHeight)) * 2 + 1;
     this.mouseActive = true;
     this.updateMouseWorldFromNdc();
+    this.prevMouseWorld.copy(this.mouseWorld);
+    this.hasPrevMouseWorld = true;
 
     // Supernova burst: scatter a wide 3D sphere of stars dramatically outward!
     this.triggerScatterBurst(this.mouseWorld, 5.8, 17.5);
-    this.emitTrail(this.mouseWorld, new THREE.Vector3(0, 0, 0), 36, 0.65);
+    this.emitTrail(this.mouseWorld, new THREE.Vector3(0, 0, 0), 34, 0.55);
+  }
+
+  private onPointerUp(e: PointerEvent) {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) {
+      this.lastPinchDist = 0;
+    }
+    if (e.pointerType === 'touch' && this.activePointers.size === 0) {
+      this.mouseActive = false;
+      this.hasPrevMouseWorld = false;
+      this.mouseWorldVel.set(0, 0, 0);
+    }
   }
 
   private onWheel(e: WheelEvent) {
     e.preventDefault();
-    this.targetZoom = Math.max(11.5, Math.min(27, this.targetZoom + e.deltaY * 0.01));
+    this.targetZoom = Math.max(11.5, Math.min(32, this.targetZoom + e.deltaY * 0.01));
   }
 
   private onResize() {
@@ -1228,11 +1287,17 @@ export class GpuStarTreeExperience {
       this.trailPos[i3] += this.trailVel[i3] * dt;
       this.trailPos[i3 + 1] += this.trailVel[i3 + 1] * dt;
       this.trailPos[i3 + 2] += this.trailVel[i3 + 2] * dt;
-      this.trailVel[i3] *= 0.94;
-      this.trailVel[i3 + 1] *= 0.94;
-      this.trailVel[i3 + 2] *= 0.94;
-      this.trailExcite[i] = (1 - t) * 0.9;
-      this.trailSize[i] = (1 - t) * 1.1;
+      // Heavy damping so particles brake almost immediately and hover/linger gently in place
+      const brake = Math.pow(0.06, dt);
+      this.trailVel[i3] *= brake;
+      this.trailVel[i3 + 1] *= brake;
+      this.trailVel[i3 + 2] *= brake;
+
+      // Hold bright for the first 55% of life, then dissolve softly
+      const holdFade = t < 0.55 ? 1.0 : 1.0 - (t - 0.55) / 0.45;
+      const smoothFade = holdFade * holdFade;
+      this.trailExcite[i] = smoothFade * 0.85;
+      this.trailSize[i] = this.trailBaseSize[i] * (0.25 + 0.75 * smoothFade);
     }
     this.trailPosAttr.needsUpdate = true;
     this.trailSizeAttr.needsUpdate = true;
@@ -1245,7 +1310,10 @@ export class GpuStarTreeExperience {
     window.removeEventListener('pointermove', this.boundPointerMove);
     window.removeEventListener('pointerleave', this.boundPointerLeave);
     window.removeEventListener('pointerdown', this.boundPointerDown);
+    window.removeEventListener('pointerup', this.boundPointerUp);
+    window.removeEventListener('pointercancel', this.boundPointerUp);
     this.renderer.domElement.removeEventListener('wheel', this.boundWheel);
+    this.renderer.domElement.removeEventListener('touchmove', this.boundTouchMove);
     this.composer.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
